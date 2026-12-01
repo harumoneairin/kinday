@@ -1,0 +1,24 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "kinday-productivity-app-15496",
+          "appId": "1:397404342098:android:6e720345f7045692c99c8b",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "kinday-productivity-app-15496",
+          "configurations": {
+            "android": "1:397404342098:android:6e720345f7045692c99c8b"
+          }
+        }
+      }
+    }
+  }
+}

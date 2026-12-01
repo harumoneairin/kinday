@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:kinday/constant/app_colors.dart';
 import 'package:kinday/constant/app_image.dart';
 import 'package:kinday/constant/app_widget.dart';
+import 'package:kinday/constant/l10n.dart';
 import 'package:kinday/database/db_helper.dart';
+import 'package:kinday/database/firebase_auth_service.dart';
 import 'package:kinday/database/notification_helper.dart';
 import 'package:kinday/database/preference_handler.dart';
 import 'package:kinday/pages/auth/forgotpass.dart';
 import 'package:kinday/pages/auth/register.dart';
-import 'package:kinday/pages/dummy/pleaceholderpage.dart';
+import 'package:kinday/pages/auth/verify_email.dart';
 import 'package:kinday/pages/mainpage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +25,7 @@ class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _isLoading = false;
 
   @override
   void initState() {
@@ -44,40 +47,239 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
 
+    setState(() {
+      _isLoading = true;
+    });
+
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
     final dbHelper = DBHelper();
-    final user = await dbHelper.loginUser(email, password);
+    final authService = FirebaseAuthService();
 
-    if (user != null && user.id != null) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('user_id', user.id!);
-      await prefs.setString('user_name', user.username);
-      await prefs.setString('user_email', user.email);
-      await PreferenceHandler.setLogin(true);
+    try {
+      // 1. Sign in via Firebase Auth
+      final firebaseUser = await authService.loginUser(email, password);
 
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text("Login successful!")));
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (context) => const Mainpage()),
-          (route) => false,
-        );
+      if (firebaseUser != null) {
+        // 2. Check if email is verified
+        final emailVerified = await authService.isEmailVerified();
+        if (!emailVerified) {
+          // Send a fresh verification email and redirect to the waiting screen
+          await authService.sendEmailVerification();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  L10n.tr("Please verify your email. A new link has been sent to your inbox."),
+                ),
+                backgroundColor: Colors.orange,
+                duration: const Duration(seconds: 5),
+              ),
+            );
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(
+                builder: (context) => const EmailVerificationPage(),
+              ),
+              (route) => false,
+            );
+          }
+          return;
+        }
+
+        // 3. Check if user exists in local SQLite database by email
+        var localUser = await dbHelper.getUserByEmail(email);
+        if (localUser == null) {
+          // If not, register locally to generate an integer ID
+          final successRegisterLocal = await dbHelper.registerUser(
+            firebaseUser.toSql(),
+          );
+          if (successRegisterLocal) {
+            localUser = await dbHelper.getUserByEmail(email);
+          }
+        }
+
+        // 4. Sync the SQLite password in case the user reset it via email link
+        if (localUser != null && localUser.password != password) {
+          final updatedUser = localUser.copyWith(password: password);
+          await dbHelper.updateUser(updatedUser);
+          localUser = await dbHelper.getUserByEmail(email);
+        }
+
+        if (localUser != null && localUser.id != null) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setInt('user_id', localUser.id!);
+          await prefs.setString('user_name', localUser.username);
+          await prefs.setString('user_email', localUser.email);
+
+          if (firebaseUser.uid != null) {
+            await prefs.setString('user_id_firebase', firebaseUser.uid!);
+          }
+
+          await PreferenceHandler.setLogin(true);
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  L10n.tr("Login successful!"),
+                ),
+              ),
+            );
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(builder: (context) => const Mainpage()),
+              (route) => false,
+            );
+          }
+          return;
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  L10n.tr("Error setting up local profile session."),
+                ),
+              ),
+            );
+          }
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                L10n.tr("Invalid email or password."),
+              ),
+            ),
+          );
+        }
       }
-    } else {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Invalid email or password.")),
+          SnackBar(
+            content: Text(
+              "Login failed: ${e.toString().replaceAll(RegExp(r'\[.*?\]'), '')}",
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
         );
       }
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _handleGoogleSignIn() async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    final dbHelper = DBHelper();
+    final authService = FirebaseAuthService();
+
+    try {
+      final firebaseUser = await authService.signInWithGoogle();
+
+      if (firebaseUser != null) {
+        // Check if user exists in local SQLite database by email
+        var localUser = await dbHelper.getUserByEmail(firebaseUser.email);
+        if (localUser == null) {
+          // If not, register locally to generate an integer ID
+          final successRegisterLocal = await dbHelper.registerUser(
+            firebaseUser.toSql(),
+          );
+          if (successRegisterLocal) {
+            localUser = await dbHelper.getUserByEmail(firebaseUser.email);
+          }
+        }
+
+        if (localUser != null && localUser.id != null) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setInt('user_id', localUser.id!);
+          await prefs.setString('user_name', localUser.username);
+          await prefs.setString('user_email', localUser.email);
+
+          if (firebaseUser.uid != null) {
+            await prefs.setString('user_id_firebase', firebaseUser.uid!);
+          }
+
+          await PreferenceHandler.setLogin(true);
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  L10n.tr("Login successful!"),
+                ),
+              ),
+            );
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(builder: (context) => const Mainpage()),
+              (route) => false,
+            );
+          }
+          return;
+        } else {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  L10n.tr("Error setting up local profile session."),
+                ),
+              ),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "Google Sign-In failed: ${e.toString().replaceAll(RegExp(r'\[.*?\]'), '')}",
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Scaffold(
+        body: BgContainer(
+          child: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Image.asset(AppImage.logoSplashscreen, height: 150, width: 150),
+                const SizedBox(height: 24),
+                CircularProgressIndicator(
+                  color: AppColors.button,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       body: BgContainer(
         child: SingleChildScrollView(
@@ -88,7 +290,7 @@ class _LoginPageState extends State<LoginPage> {
                 Image(image: AssetImage(AppImage.mascotlogin), height: 300),
 
                 Text(
-                  "Welcome Back",
+                  L10n.tr("Welcome Back"),
                   style: TextStyle(
                     color: AppColors.button,
                     fontFamily: "Super",
@@ -97,7 +299,7 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
                 Text(
-                  "Let's make today manageable",
+                  L10n.tr("Let's make today manageable"),
                   style: TextStyle(color: AppColors.button, letterSpacing: 2),
                 ),
                 SizedBox(height: 20),
@@ -115,7 +317,7 @@ class _LoginPageState extends State<LoginPage> {
                           Row(
                             children: [
                               Text(
-                                "Email",
+                                L10n.tr("Email"),
                                 style: TextStyle(
                                   color: AppColors.button,
                                   fontFamily: "Nunito",
@@ -124,18 +326,18 @@ class _LoginPageState extends State<LoginPage> {
                             ],
                           ),
                           InputField(
-                            hint: "your email",
+                            hint: L10n.tr("your email"),
                             icon: Icons.email,
                             controller: _emailController,
                             validator: (value) {
                               if (value == null || value.trim().isEmpty) {
-                                return "Please enter your email";
+                                return L10n.tr("Please enter your email");
                               }
                               final emailRegex = RegExp(
                                 r'^[^@]+@[^@]+\.[^@]+$',
                               );
                               if (!emailRegex.hasMatch(value.trim())) {
-                                return "Please enter a valid email address";
+                                return L10n.tr("Please enter a valid email address");
                               }
                               return null;
                             },
@@ -144,7 +346,7 @@ class _LoginPageState extends State<LoginPage> {
                           Row(
                             children: [
                               Text(
-                                "Password",
+                                L10n.tr("Password"),
                                 style: TextStyle(
                                   color: AppColors.button,
                                   fontFamily: "Nunito",
@@ -153,13 +355,13 @@ class _LoginPageState extends State<LoginPage> {
                             ],
                           ),
                           InputField(
-                            hint: "your password",
+                            hint: L10n.tr("your password"),
                             icon: Icons.key,
                             pwhide: true,
                             controller: _passwordController,
                             validator: (value) {
                               if (value == null || value.isEmpty) {
-                                return "Please enter your password";
+                                return L10n.tr("Please enter your password");
                               }
                               return null;
                             },
@@ -177,7 +379,7 @@ class _LoginPageState extends State<LoginPage> {
                                   );
                                 },
                                 child: Text(
-                                  "Forgot Password ?",
+                                  L10n.tr("Forgot Password ?"),
                                   style: TextStyle(
                                     color: AppColors.button,
                                     fontFamily: "Nunito",
@@ -190,9 +392,9 @@ class _LoginPageState extends State<LoginPage> {
                           SizedBox(height: 20),
 
                           AccButton(
-                            sign: "Sign In",
+                            sign: L10n.tr("Sign In"),
                             warnaBox: AppColors.button,
-                            destination: const Pleaceholderpage(),
+                            destination: const SizedBox(),
                             textbuttoncolor: Colors.white,
                             onPressed: _handleLogin,
                           ),
@@ -211,7 +413,7 @@ class _LoginPageState extends State<LoginPage> {
                                     horizontal: 10,
                                   ),
                                   child: Text(
-                                    "or continue with",
+                                    L10n.tr("or continue with"),
                                     style: TextStyle(
                                       color: AppColors.background,
                                       fontFamily: "Nunito",
@@ -234,15 +436,11 @@ class _LoginPageState extends State<LoginPage> {
                             children: [
                               AccButton(
                                 warnaBox: AppColors.background,
-                                destination: const Pleaceholderpage(),
+                                destination: const SizedBox(),
                                 textbuttoncolor: AppColors.button,
                                 leadImage: AppImage.icongoogle,
-                              ),
-                              AccButton(
-                                warnaBox: AppColors.background,
-                                destination: const Pleaceholderpage(),
-                                textbuttoncolor: AppColors.button,
-                                leadImage: AppImage.iconfacebook,
+                                sign: L10n.tr("sign in with google"),
+                                onPressed: _handleGoogleSignIn,
                               ),
                             ],
                           ),
@@ -251,7 +449,7 @@ class _LoginPageState extends State<LoginPage> {
 
                           Text.rich(
                             TextSpan(
-                              text: "New here ?",
+                              text: L10n.tr("New here ?"),
                               style: TextStyle(
                                 color: AppColors.button,
                                 fontFamily: "Nunito",
@@ -269,7 +467,7 @@ class _LoginPageState extends State<LoginPage> {
                                       );
                                     },
                                   style: const TextStyle(color: Colors.blue),
-                                  text: " Create an account",
+                                  text: " ${L10n.tr("Create an account")}",
                                 ),
                               ],
                             ),

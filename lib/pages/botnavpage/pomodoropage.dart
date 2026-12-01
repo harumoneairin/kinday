@@ -35,7 +35,7 @@ class _PomodoropageState extends State<Pomodoropage> {
   String _selectedSound = "Fireplace";
 
   String get taskName =>
-      activeTask?.title ?? L10n.tr("Learn Flutter", "Belajar Flutter");
+      activeTask?.title ?? L10n.tr("Learn Flutter");
 
   double get progress {
     return secondsRemaining / totalSeconds;
@@ -104,7 +104,7 @@ class _PomodoropageState extends State<Pomodoropage> {
   }
 
   Future<void> _playBackgroundSound() async {
-    if (_selectedSound == "None") {
+    if (_selectedSound == "None" || !isRunning) {
       try {
         await player.stop();
       } catch (e) {
@@ -222,7 +222,7 @@ class _PomodoropageState extends State<Pomodoropage> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        "Subtasks",
+                        L10n.tr("Subtasks"),
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -239,28 +239,28 @@ class _PomodoropageState extends State<Pomodoropage> {
                           size: 20,
                           color: AppColors.button,
                         ),
-                        tooltip: "Sort subtasks",
+                        tooltip: L10n.tr("Sort subtasks"),
                         onSelected: (criteria) => _sortSubtasks(
                           criteria,
                           () => setSubtaskState(() {}),
                         ),
                         itemBuilder: (BuildContext context) =>
                             <PopupMenuEntry<String>>[
-                              const PopupMenuItem<String>(
+                              PopupMenuItem<String>(
                                 value: 'A-Z',
-                                child: Text('Alphabetical (A-Z)'),
+                                child: Text(L10n.tr('Alphabetical (A-Z)', 'Alfabetis (A-Z)')),
                               ),
-                              const PopupMenuItem<String>(
+                              PopupMenuItem<String>(
                                 value: 'Z-A',
-                                child: Text('Alphabetical (Z-A)'),
+                                child: Text(L10n.tr('Alphabetical (Z-A)', 'Alfabetis (Z-A)')),
                               ),
-                              const PopupMenuItem<String>(
+                              PopupMenuItem<String>(
                                 value: 'Incomplete first',
-                                child: Text('Incomplete first'),
+                                child: Text(L10n.tr('Incomplete first', 'Belum selesai dahulu')),
                               ),
-                              const PopupMenuItem<String>(
+                              PopupMenuItem<String>(
                                 value: 'Completed first',
-                                child: Text('Completed first'),
+                                child: Text(L10n.tr('Completed first', 'Selesai dahulu')),
                               ),
                             ],
                       ),
@@ -290,12 +290,12 @@ class _PomodoropageState extends State<Pomodoropage> {
               const SizedBox(height: 15),
               // List of subtasks
               if (subtasks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10.0),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10.0),
                   child: Center(
                     child: Text(
-                      "No subtasks yet",
-                      style: TextStyle(color: Colors.grey),
+                      L10n.tr("No subtasks yet"),
+                      style: const TextStyle(color: Colors.grey),
                     ),
                   ),
                 )
@@ -388,18 +388,18 @@ class _PomodoropageState extends State<Pomodoropage> {
                                 showDialog(
                                   context: context,
                                   builder: (context) => AlertDialog(
-                                    title: const Text("Edit Subtask"),
+                                    title: Text(L10n.tr("Edit Subtask")),
                                     content: TextField(
                                       controller: editController,
-                                      decoration: const InputDecoration(
-                                        hintText: "Edit subtask title",
+                                      decoration: InputDecoration(
+                                        hintText: L10n.tr("Edit subtask title"),
                                       ),
                                       autofocus: true,
                                     ),
                                     actions: [
                                       TextButton(
                                         onPressed: () => Navigator.pop(context),
-                                        child: const Text("Cancel"),
+                                        child: Text(L10n.tr("Cancel")),
                                       ),
                                       ElevatedButton(
                                         onPressed: () async {
@@ -416,9 +416,11 @@ class _PomodoropageState extends State<Pomodoropage> {
                                             }
                                             setSubtaskState(() {});
                                           }
-                                          Navigator.pop(context);
+                                          if (context.mounted) {
+                                            Navigator.pop(context);
+                                          }
                                         },
-                                        child: const Text("Save"),
+                                        child: Text(L10n.tr("Save")),
                                       ),
                                     ],
                                   ),
@@ -476,7 +478,7 @@ class _PomodoropageState extends State<Pomodoropage> {
                         fontFamily: "Nunito",
                       ),
                       decoration: InputDecoration(
-                        hintText: L10n.tr("Add quick subtask...", "Tambah tugas cepat..."),
+                        hintText: L10n.tr("Add quick subtask..."),
                         hintStyle: TextStyle(
                           color: AppColors.button.withValues(alpha: 0.4),
                         ),
@@ -487,12 +489,16 @@ class _PomodoropageState extends State<Pomodoropage> {
                         ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: AppColors.containerline1),
+                          borderSide: BorderSide(
+                            color: AppColors.containerline1,
+                          ),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: BorderSide(
-                            color: AppColors.containerline1.withValues(alpha: 0.5),
+                            color: AppColors.containerline1.withValues(
+                              alpha: 0.5,
+                            ),
                           ),
                         ),
                         focusedBorder: OutlineInputBorder(
@@ -552,7 +558,7 @@ class _PomodoropageState extends State<Pomodoropage> {
               Icon(Icons.settings_outlined, color: AppColors.button),
               const SizedBox(width: 8),
               Text(
-                L10n.tr("Focus Settings", "Pengaturan Fokus"),
+                L10n.tr("Focus Settings"),
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
@@ -563,13 +569,16 @@ class _PomodoropageState extends State<Pomodoropage> {
             ],
           ),
           const SizedBox(height: 15),
-          Divider(height: 1, color: AppColors.containerline2.withValues(alpha: 0.3)),
+          Divider(
+            height: 1,
+            color: AppColors.containerline2.withValues(alpha: 0.3),
+          ),
           const SizedBox(height: 15),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                L10n.tr("Focus Session Duration", "Durasi Sesi Fokus"),
+                L10n.tr("Focus Session Duration"),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.button,
@@ -577,7 +586,7 @@ class _PomodoropageState extends State<Pomodoropage> {
                 ),
               ),
               Text(
-                L10n.tr("${focusDuration ~/ 60} mins", "${focusDuration ~/ 60} menit"),
+                L10n.tr("${focusDuration ~/ 60} mins"),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.button,
@@ -613,13 +622,16 @@ class _PomodoropageState extends State<Pomodoropage> {
             ),
           ),
           const SizedBox(height: 10),
-          Divider(height: 1, color: AppColors.containerline2.withValues(alpha: 0.3)),
+          Divider(
+            height: 1,
+            color: AppColors.containerline2.withValues(alpha: 0.3),
+          ),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                L10n.tr("Break Session Duration", "Durasi Sesi Istirahat"),
+                L10n.tr("Break Session Duration"),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.button,
@@ -627,7 +639,7 @@ class _PomodoropageState extends State<Pomodoropage> {
                 ),
               ),
               Text(
-                L10n.tr("${breakDuration ~/ 60} mins", "${breakDuration ~/ 60} menit"),
+                L10n.tr("${breakDuration ~/ 60} mins"),
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: AppColors.button,
@@ -663,19 +675,25 @@ class _PomodoropageState extends State<Pomodoropage> {
             ),
           ),
           const SizedBox(height: 10),
-          Divider(height: 1, color: AppColors.containerline2.withValues(alpha: 0.3)),
+          Divider(
+            height: 1,
+            color: AppColors.containerline2.withValues(alpha: 0.3),
+          ),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                L10n.tr("Background Sound", "Suara Latar Belakang"),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.button,
-                  fontFamily: "Quicksand",
+              Expanded(
+                child: Text(
+                  L10n.tr("Background Sound"),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.button,
+                    fontFamily: "Quicksand",
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               DropdownButton<String>(
                 value: _selectedSound,
                 dropdownColor: Colors.white,
@@ -688,19 +706,19 @@ class _PomodoropageState extends State<Pomodoropage> {
                 underline: const SizedBox(),
                 items:
                     const [
-                           "None",
-                           "Fireplace",
-                           "Forest",
-                           "Gentle Rain",
-                           "Heavy Rain",
-                           "Night Ambience",
-                           "Ocean Waves",
-                           "Stream",
-                           "Underwater Ambience",
-                         ]
+                          "None",
+                          "Fireplace",
+                          "Forest",
+                          "Gentle Rain",
+                          "Heavy Rain",
+                          "Night Ambience",
+                          "Ocean Waves",
+                          "Stream",
+                          "Underwater Ambience",
+                        ]
                         .map(
                           (val) =>
-                              DropdownMenuItem(value: val, child: Text(val)),
+                              DropdownMenuItem(value: val, child: Text(L10n.tr(val))),
                         )
                         .toList(),
                 onChanged: (value) async {
@@ -783,8 +801,8 @@ class _PomodoropageState extends State<Pomodoropage> {
                       top: 50,
                       child: Text(
                         isFocusTime
-                            ? L10n.tr("Focus Time", "Waktu Fokus")
-                            : L10n.tr("Break Time", "Waktu Istirahat"),
+                            ? L10n.tr("Focus Time")
+                            : L10n.tr("Break Time"),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -826,7 +844,9 @@ class _PomodoropageState extends State<Pomodoropage> {
                             ],
                           ),
                           child: Icon(
-                            isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                            isRunning
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
                             color: Colors.white,
                             size: 36,
                           ),
@@ -840,9 +860,13 @@ class _PomodoropageState extends State<Pomodoropage> {
               Center(
                 child: TextButton.icon(
                   onPressed: resetTimer,
-                  icon: Icon(Icons.refresh_rounded, color: AppColors.button, size: 18),
+                  icon: Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.button,
+                    size: 18,
+                  ),
                   label: Text(
-                    L10n.tr("Reset Timer", "Reset Timer"),
+                    L10n.tr("Reset Timer"),
                     style: TextStyle(
                       color: AppColors.button,
                       fontWeight: FontWeight.bold,
@@ -850,7 +874,10 @@ class _PomodoropageState extends State<Pomodoropage> {
                     ),
                   ),
                   style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                   ),
                 ),
               ),
@@ -876,48 +903,30 @@ class _PomodoropageState extends State<Pomodoropage> {
       if (secondsRemaining > 300) {
         NotificationHelper().schedulePomodoroNotification(
           id: 9990,
-          title: L10n.tr(
-            "Focus Time Almost Over",
-            "Waktu Fokus Hampir Selesai",
-          ),
-          body: L10n.tr(
-            "5 minutes left before break time starts.",
-            "Tersisa 5 menit sebelum waktu istirahat dimulai.",
-          ),
+          title: L10n.tr("Focus Time Almost Over"),
+          body: L10n.tr("5 minutes left before break time starts."),
           seconds: secondsRemaining - 300,
         );
       }
       NotificationHelper().schedulePomodoroNotification(
         id: 9991,
-        title: L10n.tr("Focus Time Ended", "Waktu Fokus Selesai"),
-        body: L10n.tr(
-          "Great job! Now take a break.",
-          "Kerja bagus! Sekarang waktunya istirahat.",
-        ),
+        title: L10n.tr("Focus Time Ended"),
+        body: L10n.tr("Great job! Now take a break."),
         seconds: secondsRemaining,
       );
     } else {
       if (secondsRemaining > 60) {
         NotificationHelper().schedulePomodoroNotification(
           id: 9992,
-          title: L10n.tr(
-            "Break Time Almost Over",
-            "Waktu Istirahat Hampir Selesai",
-          ),
-          body: L10n.tr(
-            "1 minute left before focus time starts.",
-            "Tersisa 1 menit sebelum waktu fokus dimulai.",
-          ),
+          title: L10n.tr("Break Time Almost Over"),
+          body: L10n.tr("1 minute left before focus time starts."),
           seconds: secondsRemaining - 60,
         );
       }
       NotificationHelper().schedulePomodoroNotification(
         id: 9993,
-        title: L10n.tr("Break Time Ended", "Waktu Istirahat Selesai"),
-        body: L10n.tr(
-          "Time to focus again! Let's get back to work.",
-          "Waktunya fokus kembali! Mari kembali bekerja.",
-        ),
+        title: L10n.tr("Break Time Ended"),
+        body: L10n.tr("Time to focus again! Let's get back to work."),
         seconds: secondsRemaining,
       );
     }
@@ -941,14 +950,16 @@ class _PomodoropageState extends State<Pomodoropage> {
     setState(() {
       isRunning = false;
     });
+    _playBackgroundSound();
   }
 
   void resumeTimer() {
-    startTimer();
-    _schedulePomodoroNotifications();
     setState(() {
       isRunning = true;
     });
+    startTimer();
+    _schedulePomodoroNotifications();
+    _playBackgroundSound();
   }
 
   void toggleTimer() {
@@ -976,6 +987,17 @@ class _PomodoropageState extends State<Pomodoropage> {
 
     if (completedFocus) {
       _saveFocusSession(focusDuration ~/ 60);
+      NotificationHelper().showInstantPomodoroNotification(
+        id: 9994,
+        title: L10n.tr("Focus Time Ended"),
+        body: L10n.tr("Great job! Now take a break."),
+      );
+    } else {
+      NotificationHelper().showInstantPomodoroNotification(
+        id: 9995,
+        title: L10n.tr("Break Time Ended"),
+        body: L10n.tr("Time to focus again! Let's get back to work."),
+      );
     }
   }
 
@@ -1000,5 +1022,6 @@ class _PomodoropageState extends State<Pomodoropage> {
       totalSeconds = focusDuration;
       secondsRemaining = focusDuration;
     });
+    _playBackgroundSound();
   }
 }

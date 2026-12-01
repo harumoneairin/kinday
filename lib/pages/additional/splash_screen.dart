@@ -4,9 +4,11 @@ import 'package:kinday/constant/app_colors.dart';
 import 'package:kinday/constant/app_image.dart';
 import 'package:kinday/constant/app_textstyle.dart';
 import 'package:kinday/constant/app_widget.dart';
+import 'package:kinday/constant/l10n.dart';
 import 'package:kinday/database/notification_helper.dart';
 import 'package:kinday/database/preference_handler.dart';
 import 'package:kinday/pages/auth/login.dart';
+import 'package:kinday/pages/auth/onboarding.dart';
 import 'package:kinday/pages/mainpage.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -99,11 +101,12 @@ class _SplashScreenState extends State<SplashScreen>
         ),
       );
     } else {
+      final hasSeenOnboarding = PreferenceHandler.hasSeenOnboarding;
       Navigator.pushReplacement(
         context,
         PageRouteBuilder(
           pageBuilder: (context, animation, secondaryAnimation) =>
-              const LoginPage(),
+              hasSeenOnboarding ? const LoginPage() : const OnboardingPage(),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
             return FadeTransition(opacity: animation, child: child);
           },
@@ -251,7 +254,7 @@ class _SplashScreenState extends State<SplashScreen>
                                 horizontal: 20.0,
                               ),
                               child: Text(
-                                "Manage your tasks and focus with ease",
+                                L10n.tr("Manage your tasks and focus with ease"),
                                 textAlign: TextAlign.center,
                                 style: AppTextStyles.affirmation.copyWith(
                                   fontSize: 16,
@@ -279,7 +282,7 @@ class _SplashScreenState extends State<SplashScreen>
                       Opacity(
                         opacity: 0.5,
                         child: Text(
-                          "Version 1.0.0",
+                          "Version 1.0.3",
                           style: AppTextStyles.bodytext.copyWith(
                             fontSize: 12,
                             color: textColor,

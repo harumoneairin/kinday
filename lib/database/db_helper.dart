@@ -25,7 +25,7 @@ class DBHelper {
 
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -43,6 +43,7 @@ class DBHelper {
             description TEXT,
             energylvl INTEGER,
             prioritytask INTEGER,
+            startDate TEXT,
             dueDate TEXT,
             dueTime TEXT,
             isCompleted INTEGER,
@@ -142,6 +143,13 @@ class DBHelper {
             ''');
           } catch (e) {
             debugPrint("Error migrating database to v5: $e");
+          }
+        }
+        if (oldVersion < 6) {
+          try {
+            await db.execute('ALTER TABLE tasks ADD COLUMN startDate TEXT');
+          } catch (e) {
+            debugPrint("Error migrating database to v6: $e");
           }
         }
       },
@@ -253,6 +261,7 @@ class DBHelper {
       'description': task.description,
       'energylvl': task.energylvl,
       'prioritytask': task.prioritytask,
+      'startDate': task.startDate?.toIso8601String(),
       'dueDate': task.dueDate?.toIso8601String(),
       'dueTime': task.dueTime,
       'isCompleted': task.isCompleted ? 1 : 0,
@@ -277,6 +286,7 @@ class DBHelper {
     );
 
     return results.map((map) {
+      final startDateStr = map['startDate'] as String?;
       final dueDateStr = map['dueDate'] as String?;
       final subtasksStr = map['subtasks'] as String?;
       List<Map<String, dynamic>> parsedSubtasks = [];
@@ -321,12 +331,17 @@ class DBHelper {
       final lastOccurStr = map['lastOccurrenceDate'] as String?;
       final lastOccur = lastOccurStr != null ? DateTime.parse(lastOccurStr) : null;
 
+      final startDate = startDateStr != null
+          ? DateTime.parse(startDateStr)
+          : (dueDateStr != null ? DateTime.parse(dueDateStr) : createdAt);
+
       return TaskCard(
         id: map['id'] as int?,
         title: map['title'] as String,
         description: map['description'] as String?,
         energylvl: map['energylvl'] as int,
         prioritytask: map['prioritytask'] as int,
+        startDate: startDate,
         dueDate: dueDateStr != null ? DateTime.parse(dueDateStr) : null,
         dueTime: map['dueTime'] as String?,
         isCompleted: (map['isCompleted'] as int) == 1,
@@ -349,6 +364,7 @@ class DBHelper {
       'description': task.description,
       'energylvl': task.energylvl,
       'prioritytask': task.prioritytask,
+      'startDate': task.startDate?.toIso8601String(),
       'dueDate': task.dueDate?.toIso8601String(),
       'dueTime': task.dueTime,
       'isCompleted': task.isCompleted ? 1 : 0,
@@ -446,5 +462,65 @@ class DBHelper {
   Future<int> deleteRawRow(String tableName, int id) async {
     final db = await database;
     return await db.delete(tableName, where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- Backup and Restore helper operations ---
+
+  Future<bool> taskExists(int userId, String title, String createdAt) async {
+    final db = await database;
+    final List<Map<String, dynamic>> results = await db.query(
+      'tasks',
+      where: 'userId = ? AND title = ? AND createdAt = ?',
+      whereArgs: [userId, title, createdAt],
+    );
+    return results.isNotEmpty;
+  }
+
+  Future<List<Map<String, dynamic>>> getRawTasksForUser(int userId) async {
+    final db = await database;
+    return await db.query(
+      'tasks',
+      where: 'userId = ?',
+      whereArgs: [userId],
+    );
+  }
+
+  Future<bool> energyLogExists(int userId, String timestamp) async {
+    final db = await database;
+    final List<Map<String, dynamic>> results = await db.query(
+      'energy_logs',
+      where: 'userId = ? AND timestamp = ?',
+      whereArgs: [userId, timestamp],
+    );
+    return results.isNotEmpty;
+  }
+
+  Future<bool> focusSessionExists(int userId, String timestamp) async {
+    final db = await database;
+    final List<Map<String, dynamic>> results = await db.query(
+      'focus_sessions',
+      where: 'userId = ? AND timestamp = ?',
+      whereArgs: [userId, timestamp],
+    );
+    return results.isNotEmpty;
+  }
+
+  Future<List<Map<String, dynamic>>> getFocusSessionsForUser(int userId) async {
+    final db = await database;
+    return await db.query(
+      'focus_sessions',
+      where: 'userId = ?',
+      whereArgs: [userId],
+    );
+  }
+
+  Future<int> insertFocusSessionWithTimestamp(int userId, int durationMinutes, String timestamp) async {
+    final db = await database;
+    final map = {
+      'userId': userId,
+      'durationMinutes': durationMinutes,
+      'timestamp': timestamp,
+    };
+    return await db.insert('focus_sessions', map);
   }
 }

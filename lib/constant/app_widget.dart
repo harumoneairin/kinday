@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:kinday/constant/app_colors.dart';
 import 'package:kinday/constant/app_textstyle.dart';
+import 'package:kinday/constant/l10n.dart';
 import 'package:kinday/pages/botnavpage/pomodoropage.dart';
 import 'package:kinday/pages/mainpage.dart';
 
@@ -80,6 +81,7 @@ class AccButton extends StatelessWidget {
                 alignment: AlignmentGeometry.center,
               ),
             ],
+            SizedBox(width: leadImage != null ? 10 : 0),
             Text(
               sign,
               style: TextStyle(color: textbuttoncolor, fontSize: buttonSize),
@@ -117,7 +119,8 @@ class SmallButton extends StatelessWidget {
     return SizedBox(
       // width: double.infinity,
       child: ElevatedButton(
-        onPressed: onPressed ??
+        onPressed:
+            onPressed ??
             () {
               if (destination != null) {
                 Navigator.push(
@@ -161,6 +164,7 @@ class InputField extends StatefulWidget {
     this.pwhide = false,
     this.controller,
     this.validator,
+    this.focusNode,
   });
 
   final String hint;
@@ -168,6 +172,7 @@ class InputField extends StatefulWidget {
   final bool pwhide;
   final TextEditingController? controller;
   final String? Function(String?)? validator;
+  final FocusNode? focusNode;
 
   @override
   State<InputField> createState() => _InputFieldState();
@@ -186,6 +191,7 @@ class _InputFieldState extends State<InputField> {
   Widget build(BuildContext context) {
     return TextFormField(
       controller: widget.controller,
+      focusNode: widget.focusNode,
       style: const TextStyle(color: Color(0xFF5852A0)),
       decoration: InputDecoration(
         prefixIcon: Padding(
@@ -229,6 +235,35 @@ class _InputFieldState extends State<InputField> {
       obscureText: _obscureText,
       validator: widget.validator,
     );
+  }
+}
+
+// TextEditingController that prevents accidental text selection on cursor drag/tap
+class NonSelectingTextEditingController extends TextEditingController {
+  NonSelectingTextEditingController({super.text});
+
+  @override
+  set value(TextEditingValue newValue) {
+    if (!newValue.selection.isCollapsed && newValue.selection.isValid) {
+      // Allow Select All if explicitly triggered (covers the entire text)
+      if (newValue.selection.baseOffset == 0 &&
+          newValue.selection.extentOffset == newValue.text.length &&
+          newValue.text.length > 1) {
+        super.value = newValue;
+        return;
+      }
+
+      // Collapse partial selection to extentOffset (where the user's cursor/finger is)
+      final safeOffset = newValue.selection.extentOffset.clamp(
+        0,
+        newValue.text.length,
+      );
+      super.value = newValue.copyWith(
+        selection: TextSelection.collapsed(offset: safeOffset),
+      );
+      return;
+    }
+    super.value = newValue;
   }
 }
 
@@ -354,6 +389,7 @@ class TaskCard extends StatelessWidget {
     this.description,
     required this.energylvl,
     this.prioritytask = 1,
+    DateTime? startDate,
     this.dueDate,
     this.dueTime,
     this.onTap,
@@ -369,7 +405,8 @@ class TaskCard extends StatelessWidget {
     this.lastOccurrenceDate,
   }) : subtasks = subtasks ?? [],
        selectedWeekDays = selectedWeekDays ?? [],
-       createdAt = createdAt ?? DateTime.now();
+       createdAt = createdAt ?? DateTime.now(),
+       startDate = startDate ?? (dueDate ?? DateTime.now());
 
   static TaskCard? activePomodoroTask;
 
@@ -378,6 +415,7 @@ class TaskCard extends StatelessWidget {
   String? description;
   int energylvl;
   int prioritytask;
+  DateTime? startDate;
   DateTime? dueDate;
   String? dueTime;
   VoidCallback? onTap;
@@ -395,15 +433,53 @@ class TaskCard extends StatelessWidget {
   String get _energyLabel {
     switch (energylvl) {
       case 5:
-        return "High";
+        return L10n.tr("High");
       case 4:
-        return "Mid-High";
+        return L10n.tr("Mid-High");
       case 3:
-        return "Mid";
+        return L10n.tr("Mid");
       case 2:
-        return "Mid-Low";
+        return L10n.tr("Mid-Low");
       default:
-        return "Low";
+        return L10n.tr("Low");
+    }
+  }
+
+  String _getRepeatLabel() {
+    String timeStr = dueTime != null && dueTime!.isNotEmpty ? " $dueTime" : "";
+    switch (repeatType) {
+      case RepeatType.daily:
+        return "${L10n.tr("Every Day")}$timeStr";
+      case RepeatType.selectedDays:
+        final days = selectedWeekDays.map((d) {
+          switch (d) {
+            case 1:
+              return L10n.tr("Mon");
+            case 2:
+              return L10n.tr("Tue");
+            case 3:
+              return L10n.tr("Wed");
+            case 4:
+              return L10n.tr("Thu");
+            case 5:
+              return L10n.tr("Fri");
+            case 6:
+              return L10n.tr("Sat");
+            case 7:
+              return L10n.tr("Sun");
+            default:
+              return "";
+          }
+        }).join(", ");
+        return "${days.isEmpty ? L10n.tr('Repeat') : days}$timeStr";
+      case RepeatType.weekly:
+        return "${L10n.tr("Every Week")}$timeStr";
+      case RepeatType.monthly:
+        return "${L10n.tr("Every Month")}$timeStr";
+      case RepeatType.yearly:
+        return "${L10n.tr("Every Year")}$timeStr";
+      case RepeatType.none:
+        return "";
     }
   }
 
@@ -430,17 +506,48 @@ class TaskCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                if (dueDate != null) ...[
+                if (repeatType != RepeatType.none) ...[
+                  Icon(Icons.repeat, size: 12, color: AppColors.button),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      _getRepeatLabel(),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.button,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ] else if (dueDate != null) ...[
                   Icon(Icons.calendar_today, size: 11, color: AppColors.button),
-                  const SizedBox(width: 3),
-                  Text(
-                    dueTime != null && dueTime!.isNotEmpty
-                        ? "${dueDate!.day}/${dueDate!.month}/${dueDate!.year}  $dueTime"
-                        : "${dueDate!.day}/${dueDate!.month}/${dueDate!.year}",
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.button,
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      dueTime != null && dueTime!.isNotEmpty
+                          ? "${dueDate!.day}/${dueDate!.month}/${dueDate!.year}  $dueTime"
+                          : "${dueDate!.day}/${dueDate!.month}/${dueDate!.year}",
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.button,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ] else if (startDate != null) ...[
+                  Icon(Icons.play_circle_outline, size: 11, color: AppColors.button),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      "${startDate!.day}/${startDate!.month}/${startDate!.year}",
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.button,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -515,9 +622,9 @@ class TaskCard extends StatelessWidget {
                     );
                   }
                 },
-                child: const Text(
-                  "Start Focus",
-                  style: TextStyle(
+                child: Text(
+                  L10n.tr("Start Focus"),
+                  style: const TextStyle(
                     fontFamily: "Nunito",
                     fontWeight: FontWeight.bold,
                     fontSize: 12,
@@ -568,17 +675,17 @@ class EnergyLevel extends StatelessWidget {
   String energyConvert() {
     switch (energy) {
       case 5:
-        return "High";
+        return L10n.tr("High");
       case 4:
-        return "Mid-High";
+        return L10n.tr("Mid-High");
       case 3:
-        return "Mid";
+        return L10n.tr("Mid");
       case 2:
-        return "Mid-Low";
+        return L10n.tr("Mid-Low");
       case 1:
-        return "Low";
+        return L10n.tr("Low");
       default:
-        return "Low";
+        return L10n.tr("Low");
     }
   }
 

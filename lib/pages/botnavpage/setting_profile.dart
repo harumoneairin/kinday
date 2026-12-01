@@ -9,15 +9,20 @@ import 'package:kinday/constant/app_widget.dart';
 import 'package:kinday/constant/l10n.dart';
 import 'package:kinday/constant/task_notifier.dart';
 import 'package:kinday/database/db_helper.dart';
-import 'package:kinday/database/notification_helper.dart';
+import 'package:kinday/database/firebase_auth_service.dart';
+import 'package:kinday/database/firebase_backup_service.dart';
+
 import 'package:kinday/database/preference_handler.dart';
 import 'package:kinday/models/user_model_sql.dart';
 import 'package:kinday/pages/additional/about.dart';
 import 'package:kinday/pages/additional/changepass.dart';
 import 'package:kinday/pages/additional/faq.dart';
+import 'package:kinday/pages/additional/theme_preview_sheet.dart';
 import 'package:kinday/pages/auth/login.dart';
-import 'package:kinday/pages/db_viewer_page.dart';
+import 'package:kinday/pages/auth/terms_conditions.dart';
+import 'package:kinday/pages/service/google_calendar_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class SettingProfile extends StatefulWidget {
   const SettingProfile({super.key});
@@ -33,11 +38,23 @@ class _SettingProfileState extends State<SettingProfile> {
   String _avatarKey = "letter";
   String? _avatarPath;
 
+  // Linked accounts state
+  bool _isFirebaseLoggedIn = false;
+  bool _isGmailLinked = false;
+  bool _isEmailLinked = false;
+  String _gmailEmail = "";
+  String _passwordEmail = "";
+
+  // Google Calendar state
+  bool _isGcalConnected = false;
+  String? _gcalEmail;
+
   // Setting states
   bool _notificationsEnabled = true;
   String _currentTheme = "Lavender Dreams";
   String _aiBreakdownLevel = "Balanced";
-  final String _lastBackupTime = "Never";
+  String _lastBackupTime = "Never";
+  bool _gcalIncludeSubCalendars = false;
 
   // Statistics states
   int _completedTasksCount = 0;
@@ -63,6 +80,81 @@ class _SettingProfileState extends State<SettingProfile> {
 
   void _clickBackupText() {
     // DIUBAH
+  }
+
+  Future<void> _handleBackup() async {
+    setState(() {
+      _isLoading = true;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getInt('user_id') ?? 1;
+    final success = await FirebaseBackupService().backupData(userId);
+    if (success) {
+      await _loadSettings();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Successfully backed up!"),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Backup failed! Make sure you are logged in to Firebase."),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _handleRestore() async {
+    setState(() {
+      _isLoading = true;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getInt('user_id') ?? 1;
+    final success = await FirebaseBackupService().restoreData(userId);
+    if (success) {
+      await _loadSettings();
+      TaskNotifier.taskUpdated.value = !TaskNotifier.taskUpdated.value;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Successfully restored!"),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Restore failed! No backup found or not logged in."),
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+    });
   }
 
   String _getAvatarAssetPath(String key) {
@@ -95,6 +187,43 @@ class _SettingProfileState extends State<SettingProfile> {
       // Get focus time
       final totalFocus = await DBHelper().getTotalFocusMinutesForUser(userId);
 
+      final lastBackupStr = prefs.getString('last_backup_time');
+      String lastBackupTimeStr = "Never";
+      if (lastBackupStr != null) {
+        try {
+          final dt = DateTime.parse(lastBackupStr);
+          lastBackupTimeStr =
+              "${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}";
+        } catch (_) {}
+      }
+
+      // Firebase Auth linking status
+      final currentUser = FirebaseAuthService().currentUser;
+      final isFirebaseLoggedIn = currentUser != null;
+      final isGmailLinked = currentUser != null &&
+          currentUser.providerData.any((p) => p.providerId == 'google.com');
+      final isEmailLinked = currentUser != null &&
+          currentUser.providerData.any((p) => p.providerId == 'password');
+
+      String gmailEmail = "";
+      String passwordEmail = "";
+      if (currentUser != null) {
+        for (final p in currentUser.providerData) {
+          if (p.providerId == 'google.com') {
+            gmailEmail = p.email ?? "";
+          } else if (p.providerId == 'password') {
+            passwordEmail = p.email ?? "";
+          }
+        }
+      }
+
+      // Check Google Calendar connection
+      final gcalConnected = await GoogleCalendarService().isConnected();
+      final gcalEmail = GoogleCalendarService().userEmail;
+      final gcalIncludeSub =
+          await GoogleCalendarService().isIncludeSubCalendarsEnabled();
+
+      if (!mounted) return;
       setState(() {
         _name = prefs.getString('user_name') ?? "User";
         _email = prefs.getString('user_email') ?? "user@kinday.com";
@@ -108,11 +237,71 @@ class _SettingProfileState extends State<SettingProfile> {
         _completedTasksCount = completedCount;
         _streakDays = streak;
         _totalFocusMinutes = totalFocus;
+        _lastBackupTime = lastBackupTimeStr;
+
+        _isFirebaseLoggedIn = isFirebaseLoggedIn;
+        _isGmailLinked = isGmailLinked;
+        _isEmailLinked = isEmailLinked;
+        _gmailEmail = gmailEmail;
+        _passwordEmail = passwordEmail;
+
+        _isGcalConnected = gcalConnected;
+        _gcalEmail = gcalEmail;
+        _gcalIncludeSubCalendars = gcalIncludeSub;
 
         _isLoading = false;
       });
     } catch (e) {
       debugPrint("Error loading settings: $e");
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _handleToggleGcal() async {
+    setState(() {
+      _isLoading = true;
+    });
+    if (_isGcalConnected) {
+      await GoogleCalendarService().disconnect();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Google Calendar disconnected"),
+            ),
+          ),
+        );
+      }
+    } else {
+      final error = await GoogleCalendarService().connect();
+      if (mounted) {
+        if (error == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                L10n.tr("Google Calendar connected successfully!"),
+              ),
+              backgroundColor: AppColors.button,
+            ),
+          );
+        } else if (error != "cancelled") {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                "${L10n.tr("Failed to connect Google Calendar")}: $error",
+              ),
+              duration: const Duration(seconds: 5),
+            ),
+          );
+        }
+      }
+    }
+    await _loadSettings();
+    TaskNotifier.notify();
+    if (mounted) {
       setState(() {
         _isLoading = false;
       });
@@ -220,9 +409,65 @@ class _SettingProfileState extends State<SettingProfile> {
               return GestureDetector(
                 onTap: () async {
                   try {
+                    final ImageSource? source = await showModalBottomSheet<ImageSource>(
+                      context: context,
+                      backgroundColor: Colors.white,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                      ),
+                      builder: (BuildContext context) {
+                        return SafeArea(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 16.0),
+                                child: Text(
+                                  L10n.tr("Select Image Source"),
+                                  style: TextStyle(
+                                    fontFamily: "Quicksand",
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                    color: AppColors.button,
+                                  ),
+                                ),
+                              ),
+                              const Divider(height: 1),
+                              ListTile(
+                                leading: Icon(Icons.camera_alt_rounded, color: AppColors.button),
+                                title: Text(
+                                  L10n.tr("Take Photo"),
+                                  style: TextStyle(
+                                    fontFamily: "Quicksand",
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.button,
+                                  ),
+                                ),
+                                onTap: () => Navigator.pop(context, ImageSource.camera),
+                              ),
+                              ListTile(
+                                leading: Icon(Icons.photo_library_rounded, color: AppColors.button),
+                                title: Text(
+                                  L10n.tr("Choose from Gallery"),
+                                  style: TextStyle(
+                                    fontFamily: "Quicksand",
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.button,
+                                  ),
+                                ),
+                                onTap: () => Navigator.pop(context, ImageSource.gallery),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+
+                    if (source == null) return;
+
                     final picker = ImagePicker();
                     final image = await picker.pickImage(
-                      source: ImageSource.gallery,
+                      source: source,
                       maxWidth: 512,
                       maxHeight: 512,
                       imageQuality: 85,
@@ -275,7 +520,7 @@ class _SettingProfileState extends State<SettingProfile> {
                 borderRadius: BorderRadius.circular(20),
               ),
               title: Text(
-                L10n.tr("Edit Profile", "Ubah Profil"),
+                L10n.tr("Edit Profile"),
                 style: TextStyle(
                   fontFamily: "Quicksand",
                   fontWeight: FontWeight.bold,
@@ -290,7 +535,7 @@ class _SettingProfileState extends State<SettingProfile> {
                     TextField(
                       controller: nameController,
                       decoration: InputDecoration(
-                        labelText: L10n.tr("Name", "Nama"),
+                        labelText: L10n.tr("Name"),
                         labelStyle: TextStyle(color: AppColors.button),
                         enabledBorder: UnderlineInputBorder(
                           borderSide: BorderSide(color: AppColors.background),
@@ -305,7 +550,7 @@ class _SettingProfileState extends State<SettingProfile> {
                       controller: emailController,
                       keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
-                        labelText: "Email",
+                        labelText: L10n.tr("Email"),
                         labelStyle: TextStyle(color: AppColors.button),
                         enabledBorder: UnderlineInputBorder(
                           borderSide: BorderSide(color: AppColors.background),
@@ -317,7 +562,7 @@ class _SettingProfileState extends State<SettingProfile> {
                     ),
                     const SizedBox(height: 20),
                     Text(
-                      L10n.tr("Choose Avatar", "Pilih Avatar"),
+                      L10n.tr("Choose Avatar"),
                       style: TextStyle(
                         fontFamily: "Quicksand",
                         fontWeight: FontWeight.bold,
@@ -398,7 +643,7 @@ class _SettingProfileState extends State<SettingProfile> {
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: Text(
-                    L10n.tr("Cancel", "Batal"),
+                    L10n.tr("Cancel"),
                     style: const TextStyle(color: Colors.grey),
                   ),
                 ),
@@ -411,10 +656,7 @@ class _SettingProfileState extends State<SettingProfile> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            L10n.tr(
-                              "Name cannot be empty.",
-                              "Nama tidak boleh kosong.",
-                            ),
+                            L10n.tr("Name cannot be empty."),
                           ),
                         ),
                       );
@@ -424,10 +666,7 @@ class _SettingProfileState extends State<SettingProfile> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            L10n.tr(
-                              "Email cannot be empty.",
-                              "Email tidak boleh kosong.",
-                            ),
+                            L10n.tr("Email cannot be empty."),
                           ),
                         ),
                       );
@@ -438,10 +677,7 @@ class _SettingProfileState extends State<SettingProfile> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            L10n.tr(
-                              "Please enter a valid email.",
-                              "Silakan masukkan email yang valid.",
-                            ),
+                            L10n.tr("Please enter a valid email."),
                           ),
                         ),
                       );
@@ -462,10 +698,7 @@ class _SettingProfileState extends State<SettingProfile> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              L10n.tr(
-                                "Email is already taken by another account.",
-                                "Email sudah digunakan oleh akun lain.",
-                              ),
+                              L10n.tr("Email is already taken by another account."),
                             ),
                             backgroundColor: Colors.redAccent,
                           ),
@@ -515,10 +748,7 @@ class _SettingProfileState extends State<SettingProfile> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              L10n.tr(
-                                "Profile updated successfully!",
-                                "Profil berhasil diperbarui!",
-                              ),
+                              L10n.tr("Profile updated successfully!"),
                             ),
                             backgroundColor: Colors.green,
                           ),
@@ -529,10 +759,7 @@ class _SettingProfileState extends State<SettingProfile> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              L10n.tr(
-                                "Failed to update profile.",
-                                "Gagal memperbarui profil.",
-                              ),
+                              L10n.tr("Failed to update profile."),
                             ),
                             backgroundColor: Colors.redAccent,
                           ),
@@ -547,7 +774,7 @@ class _SettingProfileState extends State<SettingProfile> {
                     ),
                   ),
                   child: Text(
-                    L10n.tr("Save", "Simpan"),
+                    L10n.tr("Save"),
                     style: const TextStyle(color: Colors.white),
                   ),
                 ),
@@ -567,19 +794,24 @@ class _SettingProfileState extends State<SettingProfile> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
           ),
-          title: const Text(
-            "Log Out",
-            style: TextStyle(
+          title: Text(
+            L10n.tr("Log Out"),
+            style: const TextStyle(
               fontFamily: "Quicksand",
               fontWeight: FontWeight.bold,
               color: Colors.redAccent,
             ),
           ),
-          content: const Text("Are you sure you want to log out from Kinday?"),
+          content: Text(
+            L10n.tr("Are you sure you want to log out from Kinday?"),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text("Cancel", style: TextStyle(color: Colors.grey)),
+              child: Text(
+                L10n.tr("Cancel"),
+                style: const TextStyle(color: Colors.grey),
+              ),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -587,7 +819,11 @@ class _SettingProfileState extends State<SettingProfile> {
                 if (context.mounted) {
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text("Logged out successfully!")),
+                    SnackBar(
+                      content: Text(
+                        L10n.tr("Logged out successfully!"),
+                      ),
+                    ),
                   );
                   Navigator.pushAndRemoveUntil(
                     context,
@@ -602,12 +838,551 @@ class _SettingProfileState extends State<SettingProfile> {
                   borderRadius: BorderRadius.circular(20),
                 ),
               ),
-              child: const Text(
-                "Log Out",
-                style: TextStyle(color: Colors.white),
+              child: Text(
+                L10n.tr("Log Out"),
+                style: const TextStyle(color: Colors.white),
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  void _showDeleteAccountDialog() {
+    final controller = TextEditingController();
+    bool isDeleteEnabled = false;
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: Text(
+                L10n.tr("Delete Account?"),
+                style: const TextStyle(
+                  fontFamily: "Quicksand",
+                  fontWeight: FontWeight.bold,
+                  color: Colors.redAccent,
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    L10n.tr("This action is permanent and cannot be undone. To confirm, please type \"DELETE\" below:"),
+                    style: const TextStyle(fontFamily: "Nunito"),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: controller,
+                    decoration: InputDecoration(
+                      hintText: "DELETE",
+                      hintStyle: TextStyle(color: Colors.grey.shade400),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Colors.redAccent),
+                      ),
+                    ),
+                    onChanged: (val) {
+                      setDialogState(() {
+                        isDeleteEnabled = val == "DELETE";
+                      });
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    L10n.tr("Cancel"),
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: isDeleteEnabled
+                      ? () async {
+                          Navigator.pop(context);
+                          await _handleDeleteAccount();
+                        }
+                      : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                  child: Text(
+                    L10n.tr("Delete Permanently"),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _handleDeleteAccount() async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userId = prefs.getInt('user_id') ?? 1;
+      final firebaseUid = prefs.getString('user_id_firebase');
+
+      // 1. Delete from Firebase
+      if (firebaseUid != null) {
+        final authService = FirebaseAuthService();
+        await authService.deleteUser(firebaseUid);
+      }
+
+      // 2. Delete from SQLite
+      final dbHelper = DBHelper();
+      await dbHelper.deleteUser(userId);
+
+      // 3. Clear preferences & log out
+      await PreferenceHandler.logOut();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Account deleted successfully."),
+            ),
+          ),
+        );
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (context) => const LoginPage()),
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        String errorMsg = e.toString().replaceAll(RegExp(r'\[.*?\]'), '');
+        if (e.toString().contains("requires-recent-login")) {
+          errorMsg = L10n.tr("This action is sensitive and requires recent authentication. Please log out, log back in, and try again.");
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Delete failed: $errorMsg"),
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleBindGmail() async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final authService = FirebaseAuthService();
+      final credential = await authService.linkGoogle();
+      if (credential != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                L10n.tr("Google account successfully linked!"),
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+        await _loadSettings();
+      }
+    } catch (e) {
+      if (mounted) {
+        String errorMsg = e.toString().replaceAll(RegExp(r'\[.*?\]'), '');
+        if (e.toString().contains("credential-already-in-use") || 
+            e.toString().contains("email-already-in-use")) {
+          errorMsg = L10n.tr("This Google account is already linked to another Kinday account.");
+        } else if (e.toString().contains("provider-already-linked")) {
+          errorMsg = L10n.tr("This account is already linked.");
+        } else if (e.toString().contains("requires-recent-login")) {
+          errorMsg = L10n.tr("This action is sensitive and requires recent authentication. Please log out, log back in, and try again.");
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Failed to link Google: $errorMsg"),
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleBindEmail(String email, String password) async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final authService = FirebaseAuthService();
+      final credential = await authService.linkEmail(email, password);
+      
+      if (credential != null) {
+        // Also update local SQLite database user to sync this email and password
+        final prefs = await SharedPreferences.getInstance();
+        final userId = prefs.getInt('user_id') ?? 1;
+        
+        final dbHelper = DBHelper();
+        final localUser = await dbHelper.getUserById(userId);
+        
+        if (localUser != null) {
+          final updatedUser = UserModelSql(
+            id: userId,
+            username: localUser.username,
+            email: email,
+            password: password,
+          );
+          await dbHelper.updateUser(updatedUser);
+        }
+        
+        await prefs.setString('user_email', email);
+        
+        setState(() {
+          _email = email;
+        });
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                L10n.tr("Email successfully linked!"),
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+        await _loadSettings();
+      }
+    } catch (e) {
+      if (mounted) {
+        String errorMsg = e.toString().replaceAll(RegExp(r'\[.*?\]'), '');
+        if (e.toString().contains("credential-already-in-use") || 
+            e.toString().contains("email-already-in-use")) {
+          errorMsg = L10n.tr("This email is already in use by another Kinday account.");
+        } else if (e.toString().contains("provider-already-linked")) {
+          errorMsg = L10n.tr("This account is already linked.");
+        } else if (e.toString().contains("requires-recent-login")) {
+          errorMsg = L10n.tr("This action is sensitive and requires recent authentication. Please log out, log back in, and try again.");
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Failed to link Email: $errorMsg"),
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleUnbindProvider(String providerId) async {
+    final currentUser = FirebaseAuthService().currentUser;
+    if (currentUser == null) return;
+
+    if (currentUser.providerData.length <= 1) {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            L10n.tr("Cannot Disconnect"),
+            style: TextStyle(
+              fontFamily: "Quicksand",
+              fontWeight: FontWeight.bold,
+              color: AppColors.button,
+            ),
+          ),
+          content: Text(
+            L10n.tr("You cannot disconnect this account because it is your only way to log in. Please connect another method first."),
+            style: const TextStyle(fontFamily: "Nunito"),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                L10n.tr("OK"),
+                style: TextStyle(color: AppColors.button),
+              ),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: Text(
+          L10n.tr("Disconnect Account"),
+          style: TextStyle(
+            fontFamily: "Quicksand",
+            fontWeight: FontWeight.bold,
+            color: AppColors.button,
+          ),
+        ),
+        content: Text(
+          providerId == 'google.com'
+              ? L10n.tr("Are you sure you want to disconnect your Google account?")
+              : L10n.tr("Are you sure you want to disconnect your Email/Password?"),
+          style: const TextStyle(fontFamily: "Nunito"),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(
+              L10n.tr("Cancel"),
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            child: Text(
+              L10n.tr("Disconnect"),
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final authService = FirebaseAuthService();
+      await authService.unlinkProvider(providerId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Account disconnected successfully!"),
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+      await _loadSettings();
+    } catch (e) {
+      if (mounted) {
+        String errorMsg = e.toString().replaceAll(RegExp(r'\[.*?\]'), '');
+        if (e.toString().contains("requires-recent-login")) {
+          errorMsg = L10n.tr("This action is sensitive and requires recent authentication. Please log out, log back in, and try again.");
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              L10n.tr("Failed to disconnect: $errorMsg"),
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _showBindEmailDialog() async {
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool obscureText = true;
+
+    await showDialog(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: Text(
+                L10n.tr("Bind Email Account"),
+                style: TextStyle(
+                  fontFamily: "Quicksand",
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.button,
+                ),
+              ),
+              content: Form(
+                key: formKey,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        L10n.tr("Link an email and password to log in using this method in the future."),
+                        style: const TextStyle(
+                          fontFamily: "Nunito",
+                          fontSize: 13,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: InputDecoration(
+                          prefixIcon: Icon(Icons.email_outlined, color: AppColors.button),
+                          labelText: L10n.tr("Email Address"),
+                          labelStyle: TextStyle(color: AppColors.button),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: AppColors.button),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: AppColors.button.withValues(alpha: 0.3)),
+                          ),
+                        ),
+                        validator: (val) {
+                          if (val == null || val.isEmpty) {
+                            return L10n.tr("Please enter email");
+                          }
+                          if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(val)) {
+                            return L10n.tr("Invalid email format");
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: passwordController,
+                        obscureText: obscureText,
+                        decoration: InputDecoration(
+                          prefixIcon: Icon(Icons.lock_outline, color: AppColors.button),
+                          labelText: L10n.tr("Password"),
+                          labelStyle: TextStyle(color: AppColors.button),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              obscureText ? Icons.visibility_off : Icons.visibility,
+                              color: AppColors.button,
+                            ),
+                            onPressed: () {
+                              setDialogState(() {
+                                obscureText = !obscureText;
+                              });
+                            },
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: AppColors.button),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: AppColors.button.withValues(alpha: 0.3)),
+                          ),
+                        ),
+                        validator: (val) {
+                          if (val == null || val.isEmpty) {
+                            return L10n.tr("Please enter password");
+                          }
+                          if (val.length < 6) {
+                            return L10n.tr("Password must be at least 6 characters");
+                          }
+                          return null;
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    L10n.tr("Cancel"),
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    if (formKey.currentState!.validate()) {
+                      Navigator.pop(context);
+                      await _handleBindEmail(emailController.text.trim(), passwordController.text);
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.button,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                  child: Text(
+                    L10n.tr("Connect"),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -629,6 +1404,30 @@ class _SettingProfileState extends State<SettingProfile> {
           ),
         ),
       ),
+    );
+  }
+
+  void _showThemePreview(String newTheme) {
+    final previousTheme = _currentTheme;
+    AppColors.themeNotifier.value = newTheme;
+
+    showModalBottomSheet(
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return ThemePreviewSheet(
+          themeName: newTheme,
+          previousTheme: previousTheme,
+          userName: _name,
+          onCancel: () {
+            AppColors.themeNotifier.value = previousTheme;
+            Navigator.pop(context);
+          },
+        );
+      },
     );
   }
 
@@ -654,20 +1453,27 @@ class _SettingProfileState extends State<SettingProfile> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        L10n.tr("Settings & Profile", "Pengaturan & Profil"),
+                        L10n.tr("Settings & Profile"),
                         style: AppTextStyles.greeting,
                       ),
                       Transform.translate(
                         offset: const Offset(0, -5),
                         child: Text(
-                          L10n.tr(
-                            "Customize your Kinday experience",
-                            "Sesuaikan pengalaman Kinday-mu",
-                          ),
+                          L10n.tr("Customize your Kinday experience"),
                           style: AppTextStyles.affirmation,
                         ),
                       ),
                     ],
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: _showLogoutDialog,
+                    icon: Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.button,
+                      size: 24,
+                    ),
+                    tooltip: L10n.tr("Log Out"),
                   ),
                 ],
               ),
@@ -786,7 +1592,7 @@ class _SettingProfileState extends State<SettingProfile> {
                             children: [
                               _buildStatItem(
                                 "$_completedTasksCount",
-                                L10n.tr("Completed", "Selesai"),
+                                L10n.tr("Completed"),
                               ),
                               Container(
                                 width: 1,
@@ -796,11 +1602,8 @@ class _SettingProfileState extends State<SettingProfile> {
                                 ),
                               ),
                               _buildStatItem(
-                                L10n.tr(
-                                  "$_streakDays Days",
-                                  "$_streakDays Hari",
-                                ),
-                                L10n.tr("Streak", "Beruntun"),
+                                L10n.tr("$_streakDays Days"),
+                                L10n.tr("Streak"),
                               ),
                               Container(
                                 width: 1,
@@ -811,7 +1614,7 @@ class _SettingProfileState extends State<SettingProfile> {
                               ),
                               _buildStatItem(
                                 _formatFocusTime(_totalFocusMinutes),
-                                L10n.tr("Focus Time", "Waktu Fokus"),
+                                L10n.tr("Focus Time"),
                               ),
                             ],
                           ),
@@ -820,7 +1623,7 @@ class _SettingProfileState extends State<SettingProfile> {
                     ),
 
                     _buildSectionHeader(
-                      L10n.tr("App Preferences", "Preferensi Aplikasi"),
+                      L10n.tr("App Preferences"),
                     ),
 
                     // Preferences Container (Container 3: Leaning pink/purple)
@@ -843,10 +1646,7 @@ class _SettingProfileState extends State<SettingProfile> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        L10n.tr(
-                                          "Enable Notifications",
-                                          "Aktifkan Notifikasi",
-                                        ),
+                                        L10n.tr("Enable Notifications"),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: AppColors.button,
@@ -860,7 +1660,7 @@ class _SettingProfileState extends State<SettingProfile> {
                               ),
                               Switch.adaptive(
                                 value: _notificationsEnabled,
-                                activeColor: AppColors.button,
+                                activeThumbColor: AppColors.button,
                                 activeTrackColor: AppColors.button.withValues(
                                   alpha: 0.5,
                                 ),
@@ -873,48 +1673,7 @@ class _SettingProfileState extends State<SettingProfile> {
                               ),
                             ],
                           ),
-                          if (_notificationsEnabled) ...[
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: () async {
-                                  await NotificationHelper()
-                                      .showInstantNotification(
-                                        id: 9999,
-                                        title: "Test Notification",
-                                        body:
-                                            "If you see this, notifications are working perfectly!",
-                                      );
-                                },
-                                icon: Icon(
-                                  Icons.notifications_active_outlined,
-                                  size: 16,
-                                  color: AppColors.button,
-                                ),
-                                label: Text(
-                                  L10n.tr(
-                                    "Send Test Notification",
-                                    "Kirim Notifikasi Uji",
-                                  ),
-                                  style: TextStyle(
-                                    color: AppColors.button,
-                                    fontWeight: FontWeight.bold,
-                                    fontFamily: "Quicksand",
-                                  ),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  side: BorderSide(color: AppColors.button),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 12,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+
                           const SizedBox(height: 12),
                           Divider(
                             height: 1,
@@ -938,7 +1697,7 @@ class _SettingProfileState extends State<SettingProfile> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        L10n.tr("App Theme", "Tema Aplikasi"),
+                                        L10n.tr("App Theme"),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: AppColors.button,
@@ -977,58 +1736,73 @@ class _SettingProfileState extends State<SettingProfile> {
                                         fontFamily: "Quicksand",
                                         fontSize: 13,
                                       ),
-                                      items:
-                                          const [
-                                            "Lavender Dreams",
-                                            "Sakura Bloom",
-                                            "Matcha Garden",
-                                            "Sky Blue",
-                                            "Peach Cream",
-                                            "Moonlight Lavender",
-                                            "Twilight Blue",
-                                            "Midnight Forest",
-                                          ].map((String name) {
-                                            String emoji = "";
-                                            switch (name) {
-                                              case "Lavender Dreams":
-                                                emoji = "💜";
-                                                break;
-                                              case "Sakura Bloom":
-                                                emoji = "🌸";
-                                                break;
-                                              case "Matcha Garden":
-                                                emoji = "🌿";
-                                                break;
-                                              case "Sky Blue":
-                                                emoji = "☁️";
-                                                break;
-                                              case "Peach Cream":
-                                                emoji = "🍑";
-                                                break;
-                                              case "Moonlight Lavender":
-                                                emoji = "🌙";
-                                                break;
-                                              case "Twilight Blue":
-                                                emoji = "🌌";
-                                                break;
-                                              case "Midnight Forest":
-                                                emoji = "🌲";
-                                                break;
-                                            }
-                                            return DropdownMenuItem<String>(
-                                              value: name,
-                                              child: Text(
-                                                "$emoji $name",
-                                                overflow: TextOverflow.ellipsis,
+                                      items: const [
+                                        "Lavender Dreams",
+                                        "Sakura Bloom",
+                                        "Matcha Garden",
+                                        "Sky Blue",
+                                        "Peach Cream",
+                                        "Moonlight Lavender",
+                                        "Twilight Blue",
+                                        "Midnight Forest",
+                                      ].map((String name) {
+                                        String emoji = "";
+                                        switch (name) {
+                                          case "Lavender Dreams":
+                                            emoji = "💜";
+                                            break;
+                                          case "Sakura Bloom":
+                                            emoji = "🌸";
+                                            break;
+                                          case "Matcha Garden":
+                                            emoji = "🌿";
+                                            break;
+                                          case "Sky Blue":
+                                            emoji = "☁️";
+                                            break;
+                                          case "Peach Cream":
+                                            emoji = "🍑";
+                                            break;
+                                          case "Moonlight Lavender":
+                                            emoji = "🌙";
+                                            break;
+                                          case "Twilight Blue":
+                                            emoji = "🌌";
+                                            break;
+                                          case "Midnight Forest":
+                                            emoji = "🌲";
+                                            break;
+                                        }
+
+                                        final isUnlocked = PreferenceHandler.unlockedThemes.contains(name);
+
+                                        return DropdownMenuItem<String>(
+                                          value: name,
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  "$emoji ${L10n.tr(name)}",
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
                                               ),
-                                            );
-                                          }).toList(),
+                                              if (!isUnlocked)
+                                                const Icon(Icons.lock_rounded, size: 14, color: Colors.grey),
+                                            ],
+                                          ),
+                                        );
+                                      }).toList(),
                                       onChanged: (value) {
                                         if (value != null) {
-                                          setState(() {
-                                            _currentTheme = value;
-                                          });
-                                          AppColors.setTheme(value);
+                                          if (!PreferenceHandler.unlockedThemes.contains(value)) {
+                                            _showThemePreview(value);
+                                          } else {
+                                            setState(() {
+                                              _currentTheme = value;
+                                            });
+                                            AppColors.setTheme(value);
+                                          }
                                         }
                                       },
                                     ),
@@ -1060,10 +1834,7 @@ class _SettingProfileState extends State<SettingProfile> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        L10n.tr(
-                                          "AI Breakdown Level",
-                                          "Tingkat Detail AI",
-                                        ),
+                                        L10n.tr("AI Breakdown Level"),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: AppColors.button,
@@ -1112,7 +1883,7 @@ class _SettingProfileState extends State<SettingProfile> {
                                                 (val) => DropdownMenuItem(
                                                   value: val,
                                                   child: Text(
-                                                    val,
+                                                    L10n.tr(val),
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                   ),
@@ -1144,6 +1915,7 @@ class _SettingProfileState extends State<SettingProfile> {
                             ),
                           ),
                           const SizedBox(height: 12),
+
                           // App Language selector
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1159,10 +1931,7 @@ class _SettingProfileState extends State<SettingProfile> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        L10n.tr(
-                                          "App Language",
-                                          "Bahasa Aplikasi",
-                                        ),
+                                        L10n.tr("App Language"),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           color: AppColors.button,
@@ -1194,7 +1963,9 @@ class _SettingProfileState extends State<SettingProfile> {
                                       isExpanded: true,
                                       value: L10n.lang == "en"
                                           ? "English"
-                                          : "Bahasa Indonesia",
+                                          : L10n.lang == "id"
+                                          ? "Bahasa Indonesia"
+                                          : "Japanese",
                                       dropdownColor: Colors.white,
                                       iconEnabledColor: AppColors.button,
                                       style: TextStyle(
@@ -1204,7 +1975,11 @@ class _SettingProfileState extends State<SettingProfile> {
                                         fontSize: 13,
                                       ),
                                       items:
-                                          const ["English", "Bahasa Indonesia"]
+                                          const [
+                                                "English",
+                                                "Bahasa Indonesia",
+                                                "Japanese",
+                                              ]
                                               .map(
                                                 (val) => DropdownMenuItem(
                                                   value: val,
@@ -1218,9 +1993,15 @@ class _SettingProfileState extends State<SettingProfile> {
                                               .toList(),
                                       onChanged: (value) {
                                         if (value != null) {
-                                          L10n.setLanguage(
-                                            value == "English" ? "en" : "id",
-                                          );
+                                          setState(() {
+                                            L10n.setLanguage(
+                                              value == "English"
+                                                  ? "en"
+                                                  : value == "Bahasa Indonesia"
+                                                  ? "id"
+                                                  : "ja",
+                                            );
+                                          });
                                         }
                                       },
                                     ),
@@ -1234,7 +2015,150 @@ class _SettingProfileState extends State<SettingProfile> {
                     ),
 
                     _buildSectionHeader(
-                      L10n.tr("Account & Info", "Akun & Info"),
+                      L10n.tr("Google Calendar Sync (Read-only)"),
+                    ),
+
+                    Container1(
+                      width: double.infinity,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF4285F4).withValues(alpha: 0.12),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.event_note_rounded,
+                                  color: Color(0xFF4285F4),
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      L10n.tr("Google Calendar & Tasks"),
+                                      style: TextStyle(
+                                        fontFamily: "Quicksand",
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        color: AppColors.button,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _isGcalConnected
+                                          ? (_gcalEmail != null && _gcalEmail!.isNotEmpty
+                                              ? "${L10n.tr("Connected as")} $_gcalEmail"
+                                              : L10n.tr("Connected (Read-Only)"))
+                                          : L10n.tr("Sync your schedule & to-do tasks gently"),
+                                      style: TextStyle(
+                                        fontFamily: "Nunito",
+                                        fontSize: 12,
+                                        color: AppColors.normaltext.withValues(alpha: 0.7),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              ElevatedButton(
+                                onPressed: _handleToggleGcal,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _isGcalConnected
+                                      ? Colors.red.shade400
+                                      : const Color(0xFF4285F4),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                child: Text(
+                                  _isGcalConnected
+                                      ? L10n.tr("Disconnect")
+                                      : L10n.tr("Connect"),
+                                  style: const TextStyle(
+                                    fontFamily: "Quicksand",
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_isGcalConnected) ...[
+                            const SizedBox(height: 12),
+                            Divider(
+                              height: 1,
+                              thickness: 0.8,
+                              color: AppColors.normaltext.withValues(alpha: 0.12),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.library_books_rounded,
+                                  size: 18,
+                                  color: AppColors.button.withValues(alpha: 0.8),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        L10n.tr("Sync Sub & Shared Calendars"),
+                                        style: TextStyle(
+                                          fontFamily: "Quicksand",
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: AppColors.button,
+                                        ),
+                                      ),
+                                      Text(
+                                        L10n.tr("Include events from sub-calendars & shared calendars"),
+                                        style: TextStyle(
+                                          fontFamily: "Nunito",
+                                          fontSize: 11,
+                                          color: AppColors.normaltext.withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Switch.adaptive(
+                                  value: _gcalIncludeSubCalendars,
+                                  activeTrackColor: AppColors.button,
+                                  onChanged: (val) async {
+                                    setState(() {
+                                      _gcalIncludeSubCalendars = val;
+                                    });
+                                    await GoogleCalendarService()
+                                        .setIncludeSubCalendars(val);
+                                    TaskNotifier.notify();
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    _buildSectionHeader(
+                      L10n.tr("Account & Info"),
                     ),
 
                     // Info Container (Container 1: White/Grey card style)
@@ -1244,10 +2168,7 @@ class _SettingProfileState extends State<SettingProfile> {
                         children: [
                           _buildListTile(
                             icon: Icons.lock_outline_rounded,
-                            title: L10n.tr(
-                              "Change Password",
-                              "Ubah Kata Sandi",
-                            ),
+                            title: L10n.tr("Change Password"),
                             onTap: () {
                               Navigator.push(
                                 context,
@@ -1260,7 +2181,7 @@ class _SettingProfileState extends State<SettingProfile> {
                           const Divider(height: 1),
                           _buildListTile(
                             icon: Icons.help_outline_rounded,
-                            title: L10n.tr("Help & FAQ", "Bantuan & FAQ"),
+                            title: L10n.tr("Help & FAQ"),
                             onTap: () {
                               Navigator.push(
                                 context,
@@ -1273,7 +2194,7 @@ class _SettingProfileState extends State<SettingProfile> {
                           const Divider(height: 1),
                           _buildListTile(
                             icon: Icons.info_outline_rounded,
-                            title: L10n.tr("About Kinday", "Tentang Kinday"),
+                            title: L10n.tr("About Kinday"),
                             onTap: () {
                               Navigator.push(
                                 context,
@@ -1283,15 +2204,75 @@ class _SettingProfileState extends State<SettingProfile> {
                               );
                             },
                           ),
+                          const Divider(height: 1),
+                          _buildListTile(
+                            icon: Icons.description_outlined,
+                            title: L10n.tr("Terms & Conditions"),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => const TermsConditionsPage(),
+                                ),
+                              );
+                            },
+                          ),
+                          const Divider(height: 1),
+                          _buildListTile(
+                            icon: Icons.bug_report_outlined,
+                            title: L10n.tr("Report a Bug"),
+                            onTap: () async {
+                              final Uri url = Uri.parse('https://forms.gle/PWU1nEtCS4vM53aCA');
+                              if (await canLaunchUrl(url)) {
+                                await launchUrl(url, mode: LaunchMode.externalApplication);
+                              } else {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        L10n.tr("Could not launch link"),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                          ),
                         ],
                       ),
                     ),
 
                     _buildSectionHeader(
-                      L10n.tr(
-                        "Data Backup & Restore",
-                        "Cadangkan & Pulihkan Data",
+                      L10n.tr("Linked Accounts"),
+                    ),
+
+                    Container1(
+                      width: double.infinity,
+                      child: Column(
+                        children: [
+                          _buildLinkedAccountTile(
+                            providerName: L10n.tr("Gmail (Google)"),
+                            isLinked: _isGmailLinked,
+                            linkedEmail: _gmailEmail,
+                            onBind: _handleBindGmail,
+                            onUnbind: () => _handleUnbindProvider('google.com'),
+                            icon: Icons.mail_outline_rounded,
+                          ),
+                          const Divider(height: 1),
+                          _buildLinkedAccountTile(
+                            providerName: L10n.tr("Email"),
+                            isLinked: _isEmailLinked,
+                            linkedEmail: _passwordEmail,
+                            onBind: _showBindEmailDialog,
+                            onUnbind: () => _handleUnbindProvider('password'),
+                            icon: Icons.alternate_email_rounded,
+                          ),
+                        ],
                       ),
+                    ),
+
+                    _buildSectionHeader(
+                      L10n.tr("Data Backup & Restore"),
                     ),
 
                     // Data Backup & Restore Container
@@ -1309,7 +2290,7 @@ class _SettingProfileState extends State<SettingProfile> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                L10n.tr("Last Backup", "Pencadangan Terakhir"),
+                                L10n.tr("Last Backup"),
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: AppColors.button,
@@ -1318,7 +2299,9 @@ class _SettingProfileState extends State<SettingProfile> {
                               ),
                               const Spacer(),
                               Text(
-                                _lastBackupTime,
+                                _lastBackupTime == "Never"
+                                    ? L10n.tr("Never")
+                                    : _lastBackupTime,
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   color: AppColors.button,
@@ -1339,29 +2322,14 @@ class _SettingProfileState extends State<SettingProfile> {
                             children: [
                               Expanded(
                                 child: ElevatedButton.icon(
-                                  onPressed: () {
-                                    // ignore: avoid_print
-                                    print("successfully backed up");
-                                    _clickBackupText();
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          L10n.tr(
-                                            "Successfully backed up!",
-                                            "Berhasil di backup!",
-                                          ),
-                                        ),
-                                        duration: const Duration(seconds: 1),
-                                      ),
-                                    );
-                                  },
+                                  onPressed: _handleBackup,
                                   icon: const Icon(
                                     Icons.cloud_upload_rounded,
                                     color: Colors.white,
                                     size: 16,
                                   ),
                                   label: Text(
-                                    L10n.tr("Backup", "Cadangkan"),
+                                    L10n.tr("Backup"),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontWeight: FontWeight.bold,
@@ -1382,28 +2350,14 @@ class _SettingProfileState extends State<SettingProfile> {
                               const SizedBox(width: 12),
                               Expanded(
                                 child: OutlinedButton.icon(
-                                  onPressed: () {
-                                    // ignore: avoid_print
-                                    print("successfully restored");
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          L10n.tr(
-                                            "Successfully restored!",
-                                            "Berhasil di restore!",
-                                          ),
-                                        ),
-                                        duration: const Duration(seconds: 1),
-                                      ),
-                                    );
-                                  },
+                                  onPressed: _handleRestore,
                                   icon: Icon(
                                     Icons.cloud_download_rounded,
                                     color: AppColors.button,
                                     size: 16,
                                   ),
                                   label: Text(
-                                    L10n.tr("Restore", "Pulihkan"),
+                                    L10n.tr("Restore"),
                                     style: TextStyle(
                                       color: AppColors.button,
                                       fontWeight: FontWeight.bold,
@@ -1426,63 +2380,40 @@ class _SettingProfileState extends State<SettingProfile> {
                       ),
                     ),
 
-                    // Logout Button Section
+                    // Delete Account Button Section
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 20,
-                        vertical: 24,
+                        vertical: 8,
                       ),
                       child: SizedBox(
                         width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _showLogoutDialog,
+                        child: OutlinedButton.icon(
+                          onPressed: _showDeleteAccountDialog,
                           icon: const Icon(
-                            Icons.logout_rounded,
-                            color: Colors.white,
+                            Icons.delete_forever_rounded,
+                            color: Colors.redAccent,
                           ),
                           label: Text(
-                            L10n.tr("Log Out", "Keluar"),
+                            L10n.tr("Delete Account"),
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: Colors.redAccent,
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
                               fontFamily: "Quicksand",
                             ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.redAccent,
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Colors.redAccent),
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(24),
                             ),
-                            elevation: 0,
                           ),
                         ),
                       ),
                     ),
 
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                      child: TextButton.icon(
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const DatabaseViewerPage(),
-                            ),
-                          );
-                        },
-                        icon: Icon(Icons.storage, color: AppColors.button),
-                        label: Text(
-                          "View Database (Temp)",
-                          style: TextStyle(
-                            color: AppColors.button,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: "Quicksand",
-                          ),
-                        ),
-                      ),
-                    ),
                     const SizedBox(height: 40),
                   ],
                 ),
@@ -1519,41 +2450,6 @@ class _SettingProfileState extends State<SettingProfile> {
     );
   }
 
-  Widget _buildStatRow({
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        children: [
-          Icon(icon, color: AppColors.button, size: 22),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: TextStyle(
-              fontFamily: "Quicksand",
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: AppColors.button,
-            ),
-          ),
-          const Spacer(),
-          Text(
-            value,
-            style: const TextStyle(
-              fontFamily: "Nunito",
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildListTile({
     required IconData icon,
     required String title,
@@ -1574,4 +2470,91 @@ class _SettingProfileState extends State<SettingProfile> {
       onTap: onTap,
     );
   }
+
+  Widget _buildLinkedAccountTile({
+    required String providerName,
+    required bool isLinked,
+    required String linkedEmail,
+    required VoidCallback onBind,
+    required VoidCallback onUnbind,
+    required IconData icon,
+  }) {
+    final bool canInteract = _isFirebaseLoggedIn;
+    
+    return ListTile(
+      leading: Icon(
+        icon,
+        color: canInteract 
+            ? AppColors.button 
+            : AppColors.button.withValues(alpha: 0.4),
+      ),
+      title: Text(
+        providerName,
+        style: TextStyle(
+          fontFamily: "Quicksand",
+          fontWeight: FontWeight.bold,
+          color: canInteract 
+              ? AppColors.button 
+              : AppColors.button.withValues(alpha: 0.4),
+        ),
+      ),
+      subtitle: Text(
+        !_isFirebaseLoggedIn
+            ? L10n.tr("Cloud account not active")
+            : isLinked
+                ? (linkedEmail.isNotEmpty ? linkedEmail : L10n.tr("Connected"))
+                : L10n.tr("Not Connected"),
+        style: TextStyle(
+          fontFamily: "Nunito",
+          color: !_isFirebaseLoggedIn
+              ? Colors.grey
+              : isLinked
+                  ? Colors.green
+                  : Colors.grey,
+          fontSize: 12,
+        ),
+      ),
+      trailing: ElevatedButton(
+        onPressed: canInteract 
+            ? (isLinked ? onUnbind : onBind) 
+            : () {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      L10n.tr("Please log in with a cloud account first."),
+                    ),
+                    backgroundColor: Colors.orangeAccent,
+                  ),
+                );
+              },
+        style: ElevatedButton.styleFrom(
+          backgroundColor: canInteract 
+              ? (isLinked 
+                  ? Colors.red.shade50 
+                  : AppColors.button.withValues(alpha: 0.1))
+              : Colors.grey.shade100,
+          foregroundColor: canInteract 
+              ? (isLinked ? Colors.red : AppColors.button)
+              : Colors.grey,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        ),
+        child: Text(
+          isLinked
+              ? L10n.tr("Disconnect")
+              : L10n.tr("Connect"),
+          style: const TextStyle(
+            fontFamily: "Quicksand",
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+          ),
+        ),
+      ),
+      contentPadding: EdgeInsets.zero,
+    );
+  }
 }
+
